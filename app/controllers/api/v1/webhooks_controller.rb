@@ -35,6 +35,10 @@ module Api
 
         if result.success?
           Integrations::ProcessEventJob.perform_later(result.event.id)
+          # TikTok retries a delivery it thinks failed; a duplicate
+          # tts_notification_id is recorded once (EventRecorder) and
+          # forwarded once.
+          Integrations::Tiktok::WebhookForwarder.enqueue(result.event) if result.event.previously_new_record?
 
           render json: {
             id:                    result.event.id,
@@ -53,6 +57,8 @@ module Api
 
       def set_tenant_from_request!
         slug = request.headers["X-Tenant-Slug"].presence || params[:tenant_slug]
+        return if !slug && resolve_tiktok_by_shop_id
+
         unless slug
           render json: { error: "X-Tenant-Slug header obrigatório" }, status: :bad_request and return
         end
@@ -63,8 +69,32 @@ module Api
         end
       end
 
+      # TikTok Shop posts every topic to the single callback URL registered
+      # on the app, with no room for a tenant header. When no slug came,
+      # find the connection by the payload's shop_id (stored at OAuth time
+      # in ChannelCredential#credentials["shop_id"]). credentials is
+      # encrypted, so this scans the (few) TikTok connections in Ruby. The
+      # signature check that follows still has to pass with that
+      # connection's app_secret.
+      def resolve_tiktok_by_shop_id
+        return false unless params[:provider].to_s.downcase == "tiktok"
+
+        shop_id = parsed_json_payload["shop_id"].to_s
+        return false if shop_id.blank?
+
+        matches = ChannelCredential.where(channel: "tiktok").select do |credential|
+          credential.credentials.to_h["shop_id"].to_s == shop_id
+        end
+        return false unless matches.one?
+
+        @webhook_channel_credential = matches.first
+        @current_tenant = @webhook_channel_credential.tenant
+        true
+      end
+
       def set_channel_credential_from_request!
         return if performed?
+        return if @webhook_channel_credential
 
         provider = params[:provider].to_s.downcase
         return unless ChannelCredential::CHANNELS.include?(provider)
@@ -97,6 +127,7 @@ module Api
 
         provider = params[:provider].to_s.downcase
         return unless Integrations::WebhookSignatureVerifier.verifiable?(provider)
+        return verify_tiktok_signature! if provider == "tiktok"
 
         header_name  = Integrations::WebhookSignatureVerifier::SIGNATURE_HEADERS.fetch(provider)
         secret_field = Integrations::WebhookSignatureVerifier::SECRET_FIELDS.fetch(provider)
@@ -107,6 +138,20 @@ module Api
           raw_body:     request.raw_post,
           header_value: request.headers[header_name],
           secret:       credential ? credential.credentials.to_h[secret_field] : nil
+        )
+
+        render json: { error: "Assinatura inválida" }, status: :unauthorized unless valid
+      end
+
+      def verify_tiktok_signature!
+        credentials = @webhook_channel_credential ? @webhook_channel_credential.credentials.to_h : {}
+
+        valid = Integrations::WebhookSignatureVerifier.verify_tiktok?(
+          raw_body:         request.raw_post,
+          authorization:    request.headers["Authorization"],
+          legacy_signature: request.headers["x-tts-signature"],
+          app_key:          credentials["app_key"],
+          app_secret:       credentials["app_secret"]
         )
 
         render json: { error: "Assinatura inválida" }, status: :unauthorized unless valid
@@ -139,7 +184,16 @@ module Api
         Integrations::HeaderRedactor.call(raw)
       end
 
+      # TikTok Shop sends a numeric `type` (see
+      # Integrations::Tiktok::WebhookForwarder::EVENT_NAMES). Named so the
+      # event log reads well; none of these names contains "order", so
+      # EventProcessor keeps skipping them exactly as it did with the bare
+      # number — order webhooks (type 1) are not wired to a processor here.
       def extract_event_type(payload)
+        if params[:provider].to_s.downcase == "tiktok" && payload["type"].is_a?(Integer)
+          return Integrations::Tiktok::WebhookForwarder.event_name(payload["type"])
+        end
+
         params[:event_type].presence ||
           payload["event"] ||
           payload["event_type"] ||
@@ -148,7 +202,8 @@ module Api
       end
 
       def extract_external_id(payload)
-        payload["id"]&.to_s ||
+        payload["tts_notification_id"]&.to_s.presence ||
+          payload["id"]&.to_s ||
           payload["order_id"]&.to_s ||
           payload["resource_id"]&.to_s ||
           payload.dig("order", "id")&.to_s ||

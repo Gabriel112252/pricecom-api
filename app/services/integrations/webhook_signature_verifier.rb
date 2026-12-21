@@ -57,6 +57,27 @@ module Integrations
       SIGNATURE_HEADERS.key?(provider)
     end
 
+    # TikTok Shop's real scheme, CONFIRMED against the Partner Center
+    # "TikTok Shop webhooks > Overview" page (2026-12-21): the signature is
+    # in the `Authorization` header (no "Bearer"), lowercase hex
+    # HMAC-SHA256 keyed by app_secret over app_key + raw body. The doc's own
+    # vector: app_key "abcdef", app_secret "123", body
+    # {"type":1,...} → 5dec0f11…ac05 (see the webhooks request spec).
+    #
+    # The older guess above (x-tts-signature, HMAC over the body alone) never
+    # matched a real TikTok delivery; it's kept as a fallback only so
+    # nothing that might sign that way today starts failing.
+    def self.verify_tiktok?(raw_body:, authorization:, legacy_signature:, app_key:, app_secret:)
+      return false if app_secret.blank?
+
+      if authorization.present? && app_key.present?
+        expected = OpenSSL::HMAC.hexdigest("sha256", app_secret, "#{app_key}#{raw_body}")
+        return true if secure_compare(authorization.to_s.strip, expected)
+      end
+
+      legacy_signature.present? && secure_compare(legacy_signature, hex_hmac(raw_body, app_secret))
+    end
+
     def self.verify?(provider:, raw_body:, header_value:, secret:)
       return false if secret.blank? || header_value.blank?
 

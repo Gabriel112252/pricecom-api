@@ -240,6 +240,17 @@ Rails.application.routes.draw do
       get "tv/:token/summary", to: "tv#summary"
     end
 
+    # Read-only API for the external devoluções system — authenticated by a
+    # scoped ApiKey (X-Api-Key), never by user JWT. See
+    # Api::Devolucoes::V1::BaseController.
+    namespace :devolucoes do
+      namespace :v1 do
+        get "tiktok/returns",            to: "tiktok_returns#index"
+        get "tiktok/returns/:return_id", to: "tiktok_returns#show"
+        get "tiktok/cancellations",      to: "tiktok_cancellations#index"
+      end
+    end
+
     # Public, unauthenticated, cross-origin API for storefront widgets (e.g.
     # Shopify JS client-side). Separate namespace from api/v1 on purpose —
     # keeps "meant to be called from outside our own frontend, by anyone

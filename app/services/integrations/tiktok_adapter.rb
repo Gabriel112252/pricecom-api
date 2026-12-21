@@ -56,6 +56,15 @@ module Integrations
     STATEMENT_TRANSACTIONS_PATH = "/finance/202501/statements".freeze
     ORDER_STATEMENT_TRANSACTIONS_PATH = "/finance/202501/orders".freeze
     RETURN_SEARCH_PATH = "/return_refund/202309/returns/search".freeze
+    # Search Cancellations 202309 (scope seller.return_refund.basic) — body
+    # filters cancel_ids/order_ids/buyer_user_ids/cancel_types/cancel_status/
+    # create_time_ge.../update_time_ge..., page_size 1-50 in the query; the
+    # response array is data.cancellations. Taken from the Partner Center API
+    # reference (2026-12-21).
+    CANCELLATION_SEARCH_PATH = "/return_refund/202309/cancellations/search".freeze
+    # Get Return Records 202309 — GET, the return's timeline. Dynamic
+    # {return_id} segment, so matched by pattern in #shop_scoped_query_params.
+    RETURN_RECORDS_PATH_PATTERN = %r{\A/return_refund/202309/returns/\d+/records\z}.freeze
     SHOP_PERFORMANCE_PATH = "/analytics/202405/shop/performance".freeze
     # Shop videos (Analytics module, scope data.shop_analytics.public.read —
     # "TikTok Shop Analytics", the same package Get Shop Performance uses).
@@ -123,6 +132,7 @@ module Integrations
       ORDER_DETAIL_PATH,
       FINANCIAL_STATEMENTS_PATH,
       RETURN_SEARCH_PATH,
+      CANCELLATION_SEARCH_PATH,
       SHOP_PERFORMANCE_PATH,
       SHOP_VIDEOS_PERFORMANCE_PATH,
       SHOP_VIDEOS_BATCH_PERFORMANCE_PATH,
@@ -372,15 +382,40 @@ module Integrations
     # didn't hold up against the real payload and is gone. return_status
     # terminal values (approved/rejected/completed/cancelled) are still
     # unconfirmed — see TiktokReturnRefundNormalizer.
-    def fetch_returns(filters: {}, page_token: nil, page_size: PAGE_SIZE, sort_field: "create_time")
+    def fetch_returns(filters: {}, page_token: nil, page_size: PAGE_SIZE, sort_field: "create_time", sort_order: "ASC")
       query_params = {
         page_size:  page_size,
         page_token: page_token.presence,
         sort_field: sort_field,
-        sort_order: "ASC"
+        sort_order: sort_order
       }.compact
 
       body = post(RETURN_SEARCH_PATH, filters.compact, query_params: query_params)
+      body["data"] || {}
+    end
+
+    # Search Cancellations 202309 — same body/query split as #fetch_returns.
+    # Returns the response's "data" hash: { "cancellations" => [...],
+    # "next_page_token" => ..., "total_count" => ... }.
+    def fetch_cancellations(filters: {}, page_token: nil, page_size: 50, sort_field: "create_time", sort_order: "ASC")
+      query_params = {
+        page_size:  page_size,
+        page_token: page_token.presence,
+        sort_field: sort_field,
+        sort_order: sort_order
+      }.compact
+
+      body = post(CANCELLATION_SEARCH_PATH, filters.compact, query_params: query_params)
+      body["data"] || {}
+    end
+
+    # Get Return Records 202309 — the timeline of one return. Returns the
+    # response's "data" hash ({ "records" => [...] }).
+    def fetch_return_records(return_id)
+      id = return_id.to_s
+      raise ArgumentError, "TiktokAdapter#fetch_return_records: return_id inválido" unless id.match?(/\A\d+\z/)
+
+      body = get("/return_refund/202309/returns/#{id}/records")
       body["data"] || {}
     end
 
@@ -873,6 +908,7 @@ module Integrations
     def shop_scoped_query_params(path)
       unless SHOP_SCOPED_PATHS.include?(path) ||
           path.match?(INVENTORY_UPDATE_PATH_PATTERN) ||
+          path.match?(RETURN_RECORDS_PATH_PATTERN) ||
           path.match?(AFFILIATE_TARGET_COLLABORATION_DETAIL_PATH_PATTERN) ||
           path.match?(AFFILIATE_CONVERSATION_MESSAGES_PATH_PATTERN) ||
           path.match?(AFFILIATE_CONVERSATION_GET_MESSAGES_PATH_PATTERN)
