@@ -5,6 +5,7 @@ module Api
       MISSING_CREDENTIALS_MESSAGE = "Cadastre App Key e App Secret antes de autorizar".freeze
 
       skip_before_action :authenticate_request!, only: :callback
+      before_action :require_admin!, only: :create_store
 
       def authorize_url
         credential = resolve_current_credential
@@ -21,6 +22,39 @@ module Api
           connection_name: credential.display_name,
           authorize_url: tiktok_authorize_url(credential)
         }
+      end
+
+      # POST /api/v1/integrations/tiktok/stores { name: "Anasol" }
+      # Adds another TikTok store that uses the same TikTok app: copies the app
+      # key/secret from the original connection (never returned) and answers
+      # with the authorize_url. Safe to repeat while the store is not active.
+      def create_store
+        name = params[:name].to_s.strip
+        return render json: { error: "Informe o nome da loja" }, status: :unprocessable_entity if name.blank?
+
+        source = ChannelCredential.primary_for(tenant: current_tenant, channel: "tiktok")
+        unless tiktok_credentials_configured?(source)
+          return render json: { error: MISSING_CREDENTIALS_MESSAGE }, status: :unprocessable_entity
+        end
+
+        credential = current_tenant.channel_credentials.find_or_initialize_by(channel: "tiktok", name: name)
+        if credential.new_record?
+          credential.status = "pending"
+          credential.credentials = {
+            "app_key" => tiktok_app_key(source),
+            "app_secret" => tiktok_app_secret(source)
+          }
+          credential.save!
+        end
+
+        render json: {
+          channel_credential_id: credential.id,
+          connection_name: credential.display_name,
+          status: credential.status,
+          authorize_url: tiktok_authorize_url(credential)
+        }
+      rescue ActiveRecord::RecordInvalid => e
+        render json: { error: e.record.errors.full_messages.to_sentence }, status: :unprocessable_entity
       end
 
       def callback
@@ -46,6 +80,7 @@ module Api
           )
           .fetch
         selected_shop = single_authorized_shop!(authorized_shops)
+        ensure_shop_matches_connection!(credential, selected_shop)
 
         credential = upsert_credential(credential, token_data, selected_shop: selected_shop, authorized_shops: authorized_shops)
         Channel.ensure_for!(tenant, "tiktok")
@@ -79,15 +114,12 @@ module Api
           return credential
         end
 
-        records = scope.order(:id).limit(2).to_a
-        return records.first if records.one?
-
-        @credential_resolution_error = if records.empty?
-          "TikTok ainda não está conectado"
-        else
-          "Existem várias conexões TikTok; informe channel_credential_id ou name"
-        end
-        nil
+        # With several stores, the Hub's single "Reconectar" button means the
+        # original one; ensure_shop_matches_connection! refuses the callback if
+        # the Seller Center is logged in to another store.
+        credential = scope.order(:id).first
+        @credential_resolution_error = "TikTok ainda não está conectado" unless credential
+        credential
       end
 
       def resolve_callback_credential(tenant, state)
@@ -206,6 +238,27 @@ module Api
         return shop if shop["cipher"].present?
 
         raise Integrations::ApiError, "TikTok OAuth: shop_cipher não retornado pela API de lojas autorizadas"
+      end
+
+      # The authorization belongs to whichever store the Seller Center is
+      # logged in to. Without this check, reconnecting store A while logged in
+      # to store B would silently replace A's token with B's.
+      def ensure_shop_matches_connection!(credential, shop)
+        shop_id = shop["id"].to_s
+        return if shop_id.blank?
+
+        current_id = credential.credentials.to_h["shop_id"].to_s
+        if current_id.present? && current_id != shop_id
+          raise Integrations::ApiError,
+            "TikTok OAuth: o Seller Center está na loja '#{shop["name"]}', mas a conexão '#{credential.display_name}' é de outra loja"
+        end
+
+        other = ChannelCredential.where(channel: "tiktok").where.not(id: credential.id).find do |candidate|
+          candidate.credentials.to_h["shop_id"].to_s == shop_id
+        end
+        return unless other
+
+        raise Integrations::ApiError, "TikTok OAuth: a loja '#{shop["name"]}' já está ligada em outra conexão do Pricecom"
       end
 
       def normalize_authorized_shop(shop)

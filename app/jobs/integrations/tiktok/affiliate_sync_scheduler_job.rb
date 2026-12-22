@@ -7,8 +7,12 @@ module Integrations
     class AffiliateSyncSchedulerJob < ApplicationJob
       queue_as :integrations
 
+      # Only each tenant's original store: creators and videos are stored per
+      # channel, not per store, so a second store would mix into its lists.
       def perform
         ChannelCredential.active.where(channel: "tiktok").find_each do |credential|
+          next unless credential == ChannelCredential.primary_for(tenant: credential.tenant, channel: "tiktok")
+
           AffiliateSyncJob.perform_later(credential.id)
         end
       end

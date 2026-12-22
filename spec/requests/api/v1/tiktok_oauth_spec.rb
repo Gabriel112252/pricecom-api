@@ -249,4 +249,78 @@ RSpec.describe "TikTok Shop OAuth callback", type: :request do
 
     expect(response).to have_http_status(:accepted)
   end
+
+  describe "second store" do
+    let(:connected) { { "app_key" => "tenant-app-key", "app_secret" => "tenant-app-secret", "shop_id" => "shop-hidrabene", "access_token" => "old-token" } }
+    let!(:original) { create_tiktok_credential(connected).tap { |c| c.update!(status: "active") } }
+
+    def callback_for(credential)
+      stub_request(:get, token_url).with(query: hash_including("auth_code" => "auth-code"))
+        .to_return(status: 200, body: token_response, headers: { "Content-Type" => "application/json" })
+      stub_authorized_shops
+      signed = Rails.application.message_verifier(:tiktok_oauth_state)
+        .generate({ tenant_id: tenant.id, channel_credential_id: credential.id }, expires_in: 10.minutes)
+      get "/api/v1/webhooks/tiktok", params: { app_key: "tenant-app-key", code: "auth-code", state: signed }
+    end
+
+    it "creates the store with the same app, without exposing the secret, and connects only it" do
+      post "/api/v1/integrations/tiktok/stores", params: { name: "Anasol" }, headers: auth_headers(admin)
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).not_to include("tenant-app-secret")
+      anasol = tenant.channel_credentials.find_by!(name: "Anasol")
+      expect(anasol.status).to eq("pending")
+      expect(anasol.credentials).to eq("app_key" => "tenant-app-key", "app_secret" => "tenant-app-secret")
+
+      callback_for(anasol)
+
+      expect(response.location).to include("tiktok=connected")
+      expect(anasol.reload.credentials).to include("shop_id" => "shop-1", "access_token" => "access-token")
+      expect(original.reload.credentials).to eq(connected)
+    end
+
+    it "does not reset a store that already exists" do
+      2.times { post "/api/v1/integrations/tiktok/stores", params: { name: original.name }, headers: auth_headers(admin) }
+
+      expect(response).to have_http_status(:ok)
+      expect(tenant.channel_credentials.count).to eq(1)
+      expect(original.reload.credentials).to eq(connected)
+    end
+
+    it "is restricted to admins" do
+      viewer = tenant.users.create!(name: "V", email: "v@#{SecureRandom.hex(4)}.com", password: "password123", role: (User.roles.keys - [ "admin" ]).first)
+      post "/api/v1/integrations/tiktok/stores", params: { name: "Anasol" }, headers: auth_headers(viewer)
+
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "refuses to replace a store's token with another store's" do
+      callback_for(original)
+
+      expect(response.location).to include("tiktok=error")
+      expect(original.reload.credentials).to eq(connected)
+      expect(original.status).to eq("active")
+    end
+
+    it "refuses the same shop in two connections" do
+      original.update!(credentials: connected.merge("shop_id" => "shop-1"))
+      anasol = tenant.channel_credentials.create!(channel: "tiktok", name: "Anasol", status: "pending", credentials: connected.slice("app_key", "app_secret"))
+      callback_for(anasol)
+
+      expect(response.location).to include("tiktok=error")
+      expect(anasol.reload.status).to eq("pending")
+    end
+
+    it "keeps the plain authorize_url and the affiliate sync on the original store" do
+      tenant.channel_credentials.create!(channel: "tiktok", name: "Anasol", status: "active", credentials: connected.merge("shop_id" => "shop-1"))
+      original.touch
+
+      get "/api/v1/integrations/tiktok/authorize_url", headers: auth_headers(admin)
+      expect(JSON.parse(response.body)["channel_credential_id"]).to eq(original.id)
+
+      ActiveJob::Base.queue_adapter = :test
+      expect { Integrations::Tiktok::AffiliateVideoSyncSchedulerJob.perform_now }
+        .to have_enqueued_job(Integrations::Tiktok::AffiliateVideoSyncJob).with(original.id).exactly(:once)
+    end
+  end
 end

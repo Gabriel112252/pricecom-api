@@ -129,7 +129,7 @@ module Api
       # marcado como unread, sort cai de volta ao normal) em vez de quebrar
       # a listagem.
       def unread_conversation_ids
-        channel_credential = current_tenant.channel_credentials.find_by(channel: "tiktok")
+        channel_credential = ChannelCredential.primary_for(tenant: current_tenant, channel: "tiktok")
         return Set.new unless channel_credential
 
         adapter = Integrations::TiktokAdapter.new(channel_credential.credentials)

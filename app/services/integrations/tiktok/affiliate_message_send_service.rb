@@ -14,7 +14,7 @@ module Integrations
         @affiliate_creator = affiliate_creator
         @content = content
         @campaign_recipient = campaign_recipient
-        channel_credential = affiliate_creator.tenant.channel_credentials.find_by!(channel: "tiktok")
+        channel_credential = affiliate_creator.tenant.channel_credentials.order(:id).find_by!(channel: "tiktok")
         @adapter = Integrations::TiktokAdapter.new(channel_credential.credentials)
       end
 

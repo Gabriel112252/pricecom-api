@@ -73,7 +73,7 @@ module Api
         sent_recipients = campaign.affiliate_campaign_recipients.where(status: "sent").includes(:affiliate_creator)
         return { not_viewed_estimate: nil, unread_check_failed: false } if sent_recipients.empty?
 
-        channel_credential = current_tenant.channel_credentials.find_by(channel: "tiktok")
+        channel_credential = ChannelCredential.primary_for(tenant: current_tenant, channel: "tiktok")
         return { not_viewed_estimate: nil, unread_check_failed: true } unless channel_credential
 
         adapter = Integrations::TiktokAdapter.new(channel_credential.credentials)
