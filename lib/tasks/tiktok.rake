@@ -100,7 +100,7 @@ namespace :tiktok do
     tenant = Tenant.find_by(name: tenant_name)
     abort "Tenant '#{tenant_name}' não encontrado" unless tenant
 
-    credential = tenant.channel_credentials.find_by(channel: "tiktok")
+    credential = tenant.channel_credentials.order(:id).find_by(channel: "tiktok")
     abort "Tenant '#{tenant_name}' não tem ChannelCredential tiktok" unless credential
 
     total = tenant.channels.find_by(platform: "tiktok")&.orders&.count.to_i
@@ -205,7 +205,7 @@ namespace :tiktok do
     tenant = Tenant.find_by(slug: tenant_slug)
     abort "Tenant '#{tenant_slug}' não encontrado" unless tenant
 
-    credential = tenant.channel_credentials.find_by(channel: "tiktok", status: "active")
+    credential = tenant.channel_credentials.order(:id).find_by(channel: "tiktok", status: "active")
     abort "Tenant '#{tenant_slug}' não tem ChannelCredential tiktok ativa" unless credential
 
     job = Integrations::Tiktok::FinancialBackfillJob.perform_later(
@@ -292,7 +292,7 @@ namespace :tiktok do
 
     tenant = Tenant.find_by(slug: tenant_slug)
     abort "Tenant '#{tenant_slug}' não encontrado" unless tenant
-    credential = tenant.channel_credentials.find_by(channel: "tiktok", status: "active")
+    credential = tenant.channel_credentials.order(:id).find_by(channel: "tiktok", status: "active")
     abort "Tenant '#{tenant_slug}' não tem ChannelCredential tiktok ativa" unless credential
 
     job = Integrations::Tiktok::StatementFinancialBackfillJob.perform_later(
@@ -373,7 +373,7 @@ namespace :tiktok do
 
     tenant = Tenant.find_by(slug: tenant_slug)
     abort "Tenant '#{tenant_slug}' não encontrado" unless tenant
-    credential = tenant.channel_credentials.find_by(channel: "tiktok", status: "active")
+    credential = tenant.channel_credentials.order(:id).find_by(channel: "tiktok", status: "active")
     abort "Tenant '#{tenant_slug}' não tem ChannelCredential tiktok ativa" unless credential
 
     begin

@@ -89,6 +89,7 @@ Rails.application.routes.draw do
         post  "pagarme/sync",    to: "pagarme#sync"
 
         get   "tiktok/authorize_url", to: "tiktok_oauth#authorize_url"
+        post  "tiktok/stores", to: "tiktok_oauth#create_store"
         get   "shopee/authorize_url", to: "shopee_oauth#authorize_url"
 
         post  ":channel/connect", to: "channel_credentials#connect"

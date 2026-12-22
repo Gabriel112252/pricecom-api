@@ -72,8 +72,9 @@ module Integrations
       return unless event.provider.to_s.casecmp?("tiktok")
 
       order_id = result.metadata.to_h["order_id"]
-      credential = event.tenant.channel_credentials.find_by(channel: "tiktok", status: "active")
-      return unless credential && order_id.present?
+      credential = event.channel_credential ||
+        ChannelCredential.primary_for(tenant: event.tenant, channel: "tiktok")
+      return unless credential&.status == "active" && order_id.present?
 
       Integrations::Tiktok::PendingFinancialSyncJob.perform_later(
         credential.id,

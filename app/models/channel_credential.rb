@@ -62,6 +62,13 @@ class ChannelCredential < ApplicationRecord
     records.one? ? records.first : nil
   end
 
+  # The tenant's original connection for a channel: always the oldest one,
+  # whatever its status. Used by features that still handle a single store
+  # (affiliates), so a second store (e.g. Anasol) never takes its place.
+  def self.primary_for(tenant:, channel:)
+    tenant.channel_credentials.where(channel: channel).order(:id).first
+  end
+
   def display_name
     name.presence || self.class.default_name_for(channel)
   end

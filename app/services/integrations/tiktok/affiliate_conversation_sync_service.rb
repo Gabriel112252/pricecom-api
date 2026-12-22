@@ -23,7 +23,7 @@ module Integrations
       def initialize(affiliate_creator)
         @affiliate_creator = affiliate_creator
         @tenant = affiliate_creator.tenant
-        @channel_credential = tenant.channel_credentials.find_by!(channel: "tiktok")
+        @channel_credential = tenant.channel_credentials.order(:id).find_by!(channel: "tiktok")
         @adapter = Integrations::TiktokAdapter.new(channel_credential.credentials)
       end
 
